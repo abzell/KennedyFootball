@@ -22,7 +22,7 @@ This document is the complete spec. Where it states a default or a rule, impleme
 | Game week | Monday 00:00 to Friday 12:00 PM Central. The only window in which points can be awarded. |
 | Matchup | Two teams paired for one game week. |
 | Lock | Friday 12:00 PM Central. Scoring closes and results are calculated. |
-| Reveal window | Friday 12:00 PM to Monday 00:00 Central. The public site still shows the previous results, but a "Reveal winners" button plays the new results as an animation. |
+| Reveal window | From Friday 12:00 PM Central through the end of the following week (until the next game week locks at Friday noon). Until Monday 00:00 the public site still shows the previous results and only the "Reveal winners" button plays the new ones. After Monday the results are public everywhere, and the button stays so the reveal can still be shown in class. |
 | Publish | Monday 00:00 Central. The public site switches to showing the newly finished week. |
 | Skip week | A calendar week marked "no games" (e.g. winter break). |
 
@@ -271,7 +271,7 @@ The public site is read-only and needs no sign-in. Outside the reveal animation,
 
 | Route | Content |
 | --- | --- |
-| `/` Scoreboard | Status banner (e.g. "Week 3 in progress · Locks Fri 12:00 PM"). The last published week's results by division: helmets, scores, W/L/T badge, and a per-category breakdown on tap. This week's pairings without scores. The Reveal button when in the reveal window. The Champion banner after the Super Bowl publishes. |
+| `/` Scoreboard | Status banner (e.g. "Week 3 in progress · Locks Fri 12:00 PM"). The last published week's results by division: helmets, scores, W/L/T badge, and a per-category breakdown on tap. This week's pairings without scores. The Reveal button (labelled with its week) when in the reveal window. The Champion banner after the Super Bowl publishes. |
 | `/standings` | One tab per division plus a "League" tab. Columns from section 6.3. Playoff-position badges: DIV, WC. |
 | `/power` | Power rankings (section 8) |
 | `/playoffs` | Before the bracket is set: the playoff picture (section 7.4). After: a bracket graphic with seeds, scores and the winner path, ending at the Super Bowl and Champion. |
@@ -284,9 +284,10 @@ The site is responsive at 360 px (phone), 1366 px (Chromebook), and 1920×1080 (
 ### 9.2 Weekly reveal flow
 
 1. **Mon 00:00 → Fri 12:00 PM:** current-week scores are secret. Public API responses must not include them.
-2. **Fri 12:00 PM (lock):** the server computes the week's results. A "Reveal Week N Winners" button appears on `/` and `/tv` for **anyone**. Every other part of the site keeps showing the previous published data.
+2. **Fri 12:00 PM (lock):** the server computes the week's results. A "Reveal Week N Winners" button appears on `/` and `/tv` for **anyone**. Until Monday, every other part of the site keeps showing the previous published data.
 3. **Pressing Reveal** plays the animation in that browser only. It changes nothing on the server and nothing for other viewers. It can be replayed as often as wanted.
-4. **Mon 00:00 (publish):** the button disappears. Every page now shows the new results, standings, power rankings and playoff picture, with no animation.
+4. **Mon 00:00 (publish):** every page now shows the new results, standings, power rankings and playoff picture, with no animation. The Week N Reveal button **stays** through that whole week, so a class that missed it can still watch it. The standings animation still moves from before Week N to after Week N.
+5. **Next Fri 12:00 PM:** Week N+1 locks and its Reveal replaces Week N's. If the following week is a skip week (or the season is over), Week N's Reveal stays through that week and closes the Monday after.
 
 The animation runs as a full-screen overlay, one matchup at a time, grouped by division (about 6–8 seconds per matchup):
 
@@ -296,7 +297,7 @@ The animation runs as a full-screen overlay, one matchup at a time, grouped by d
 - After the last matchup, show the updated division standings sorting into their new order. For the final regular-season week, show the playoff bracket filling in. For the Super Bowl, show a champion screen with confetti.
 - Controls: Next (or Space/→) skips ahead, Skip to end, Close (Esc). Sound is off.
 
-While the reveal window is open, the reveal data comes from its own endpoint (`GET /api/reveal`). It returns HTTP 404 outside the window.
+While the reveal window is open, the reveal data comes from its own endpoint (`GET /api/reveal`). It only ever contains the revealed week and earlier weeks, never a week that has not locked. It returns HTTP 404 outside the window.
 
 ### 9.3 Projector mode (`/tv`)
 
@@ -399,7 +400,7 @@ Playoff matchups are created lazily on the first read after the relevant lock. T
 | `GET /api/public/power` | none | Power rankings with movement |
 | `GET /api/public/playoffs` | none | Playoff picture or bracket |
 | `GET /api/public/schedule` | none | All weeks, pairings, published results |
-| `GET /api/reveal` | none | Just-locked week's results and post-week standings. 404 outside the reveal window. |
+| `GET /api/reveal` | none | Most recently locked week's results and post-week standings. 404 outside the reveal window. |
 | `POST /api/auth/pin` | none | Check the PIN and set the session cookie. Rate-limited. |
 | `POST /api/auth/logout` | teacher | Clear this device's cookie |
 | `POST /api/auth/change-pin` | teacher | Requires the current PIN; bumps `pin_version` |
@@ -430,7 +431,7 @@ Playoff matchups are created lazily on the first read after the relevant lock. T
 - [ ] A tap at Fri 11:59:59 AM CT is accepted; a tap at Fri 12:00:00 PM CT gets a 409. The same holds for deletes.
 - [ ] Between Mon 00:00 and Fri 12:00, no public endpoint or page HTML contains current-week scores.
 - [ ] From Fri 12:00 to Mon 00:00, the Reveal button is visible to an anonymous visitor and plays the full animation, while standings still show the previous week.
-- [ ] At Mon 00:00, without a manual reload, the public pages show the new results and the Reveal button is gone.
+- [ ] At Mon 00:00, without a manual reload, the public pages show the new results. The Reveal button for that week stays until the next week locks on Friday noon (or, after a skip week or the Super Bowl, until the Monday after).
 - [ ] Equal weekly scores record a tie, and win % counts it as 0.5.
 - [ ] Tiebreakers apply in this order: win %, PF, head-to-head, stored coin flip. The order is stable across reloads.
 - [ ] With 3 divisions: 3 division winners + 1 wildcard (highest PF among the rest). Semis are 1v4 and 2v3. A tied playoff game advances the higher seed.

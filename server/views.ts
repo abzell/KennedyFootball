@@ -3,6 +3,7 @@
 // scores cannot leak; the reveal view reads weeks whose lock time has passed.
 
 import { scoringStatus, weekAt } from '../shared/calendar';
+import { addDays, chicagoToUtc } from '../shared/time';
 import {
   ZERO_CATS,
   catTotal,
@@ -203,6 +204,20 @@ function buildTable(snap: Snapshot, counts: WeekPred): Table {
 
 // ---------------------------------------------------------------- state
 
+/** Monday 00:00 Central two weeks after a week's Monday: the end of the calendar week after it. */
+export const revealEndsAt = (w: { mondayDate: string }) => chicagoToUtc(addDays(w.mondayDate, 14), 0);
+
+/**
+ * The week whose results the Reveal button plays: the most recently locked game week. It opens at
+ * that week's Friday lock and stays open through the whole following week, until the next game
+ * week locks and takes its place. (Over a skip week it stays through the skip week, then closes.)
+ */
+function findRevealWeek(weeks: SWeek[], now: number): SWeek | null {
+  const locked = weeks.filter((w) => w.type !== 'skip' && w.lockAt <= now && w.finalized);
+  const last = locked[locked.length - 1];
+  return last && now < revealEndsAt(last) ? last : null;
+}
+
 export function buildState(snap: Snapshot, now: number): PublicState {
   const live = snap.weeks.length > 0 && snap.matchups.length > 0;
   const weeks = live ? snap.weeks : [];
@@ -210,7 +225,7 @@ export function buildState(snap: Snapshot, now: number): PublicState {
   const week = weekAt(weeks, now);
   const games = weeks.filter((w) => w.type !== 'skip');
   const published = games.filter((w) => w.publishAt <= now);
-  const revealWeek = week && week.type !== 'skip' && week.lockAt <= now && week.finalized ? week : null;
+  const revealWeek = findRevealWeek(weeks, now);
   let championTeamId: number | null = null;
   const sb = weeks.find((w) => w.type === 'superbowl');
   const final = slotMatchup(snap, 'final');
@@ -364,14 +379,16 @@ export function buildSchedule(snap: Snapshot, now: number): ScheduleData {
   };
 }
 
-/** Results of the just-locked week. Null (→ HTTP 404) outside the reveal window. */
+/** Results of the most recently locked week. Null (→ HTTP 404) outside the reveal window. */
 export function buildReveal(snap: Snapshot, now: number): RevealData | null {
   const b = base(snap, now);
   const rw = b.state.revealWeek;
   if (!rw) return null;
   const week = weekById(snap, rw.id)!;
-  const locked: WeekPred = (w) => w.lockAt <= now && w.finalized;
-  const published: WeekPred = (w) => w.publishAt <= now;
+  // Before/after this week, regardless of what has been published since: the reveal stays
+  // available through the following week, when this week's results are already public.
+  const upTo: WeekPred = (w) => w.seq <= week.seq && w.lockAt <= now && w.finalized;
+  const before: WeekPred = (w) => w.seq < week.seq && w.lockAt <= now && w.finalized;
   const games = sortForDisplay(
     snap,
     matchupsOfWeek(snap, week.id).map((m) => toGame(snap, m)),
@@ -381,16 +398,16 @@ export function buildReveal(snap: Snapshot, now: number): RevealData | null {
   let standings: RevealData['standings'] = null;
   let seeds: RevealData['seeds'] = null;
   if (week.type === 'regular') {
-    const before = buildTable(snap, published);
-    const after = buildTable(snap, locked);
+    const prev = buildTable(snap, before);
+    const after = buildTable(snap, upTo);
     standings = after.byDivision.map((d) => ({
       divisionId: d.divisionId,
-      before: before.byDivision.find((x) => x.divisionId === d.divisionId)!.rows.map((r) => r.teamId),
+      before: prev.byDivision.find((x) => x.divisionId === d.divisionId)!.rows.map((r) => r.teamId),
       after: d.rows,
     }));
     if (isFinalRegular) seeds = after.field.seeds;
   }
-  const bracket = isFinalRegular || week.type !== 'regular' ? buildBracket(snap, locked) : null;
+  const bracket = isFinalRegular || week.type !== 'regular' ? buildBracket(snap, upTo) : null;
   return {
     ...b,
     week: rw,
