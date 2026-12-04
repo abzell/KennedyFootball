@@ -7,7 +7,20 @@ import { validatePairs, type Pair } from '../shared/schedule';
 import { isMonday, isValidDate } from '../shared/time';
 import type { AuthStatus, AwardRow, TestClock, TestStatus } from '../shared/types';
 import { checkToken, clearCookie, COOKIE, hashPin, isValidPin, makeToken, newSecret, readCookie, sessionCookie, verifyPin } from './auth';
-import { applyCalendar, ensureDerived, HttpError, liveTotals, loadSkipWeeks, loadSnapshot, syncSchedule, type Env } from './store';
+import { MAX_REASON_LENGTH, parseCats, planCorrection } from './correction';
+import {
+  applyCalendar,
+  applyCorrection,
+  CREATE_CORRECTION_TABLE,
+  ensureDerived,
+  HttpError,
+  liveTotals,
+  loadCorrections,
+  loadSkipWeeks,
+  loadSnapshot,
+  syncSchedule,
+  type Env,
+} from './store';
 import {
   buildPlayoffs,
   buildPower,
@@ -17,6 +30,7 @@ import {
   buildSetup,
   buildStandings,
   buildState,
+  buildTeacherResults,
   buildTeacherWeek,
   isStructureLocked,
   type Snapshot,
@@ -298,6 +312,22 @@ async function route(request: Request, env: Env): Promise<Response> {
     return json(out);
   }
 
+  // Locked weeks' final results, and corrections to them.
+  const resultsData = async () => buildTeacherResults(await freshSnapshot(env, now), now, await loadCorrections(db));
+
+  if (is('GET', '/api/teacher/results')) return json(await resultsData());
+
+  if ((m = match('PUT', /^\/api\/teacher\/results\/(\d+)\/teams\/(\d+)$/))) {
+    const weekId = Number(m[1]);
+    const teamId = Number(m[2]);
+    const b = await body(request);
+    const after = parseCats(b.cats);
+    const reason = text(b.reason ?? '', MAX_REASON_LENGTH, 'Reason', true);
+    const plan = planCorrection(await freshSnapshot(env, now), weekId, teamId, after, now);
+    await applyCorrection(db, weekId, teamId, plan, reason, now);
+    return json(await resultsData());
+  }
+
   if (is('POST', '/api/awards')) {
     const { teamId, category } = await body(request);
     if (!Number.isInteger(teamId) || !CATEGORIES.includes(category as Category)) throw new HttpError(400, 'Invalid award.');
@@ -549,7 +579,10 @@ async function route(request: Request, env: Env): Promise<Response> {
     const b = await body(request);
     if (b.confirm !== 'RESET') throw new HttpError(400, 'Type RESET to confirm.');
     // Deletes the whole season. The PIN (settings) is kept. Nothing is archived.
-    await db.batch(['award', 'week_score', 'matchup', 'week', 'team', 'division', 'skip_week', 'season'].map((t) => db.prepare(`DELETE FROM ${t}`)));
+    await db.batch([
+      db.prepare(CREATE_CORRECTION_TABLE),
+      ...['award', 'week_score', 'score_correction', 'matchup', 'week', 'team', 'division', 'skip_week', 'season'].map((t) => db.prepare(`DELETE FROM ${t}`)),
+    ]);
     // On a test site, a new season starts back at real time; a clock left in the future would
     // make the new season's weeks look as if they had already happened.
     if (isTestMode(env)) await db.prepare('UPDATE test_clock SET offset_ms = 0 WHERE id = 1').run().catch(() => {});

@@ -159,7 +159,13 @@ The server decides with its own clock in America/Chicago. The UI just mirrors th
 | After the Super Bowl locks | Closed | "Season complete" |
 
 - During playoff weeks, only teams that are still alive and have a playoff game can receive points. Every other team's buttons are hidden.
-- Once a week locks, its results are final. There is no post-lock correction. The server must reject any award or delete whose server time is at or after the lock, with HTTP 409.
+- Once a week locks, scoring for it is closed. The server must reject any award or delete whose server time is at or after the lock, with HTTP 409.
+- **Correcting a locked week:** a teacher can set a team's four category totals for any locked week on the teacher **Correct results** page (linked from the Log). Rules:
+  - Teacher session required. Totals are whole numbers from 0 to 999 per category. A reason (up to 200 characters) is optional.
+  - The correction replaces that team's final totals for the week. Standings, power rankings, the scoreboard and the reveal all follow, because they are derived from the final totals.
+  - If the correction changes the playoff seeds (any regular-season week, once the bracket exists), the semifinals are rebuilt, but only before the semifinal week starts. After that the server rejects it with HTTP 409.
+  - If the correction changes a semifinal winner, the Super Bowl matchup is rebuilt, but only before Super Bowl week starts. After that, HTTP 409.
+  - Every correction is logged (week, team, totals before and after, reason, time) and shown on the page. The raw award rows are not changed.
 - No offline queue. If the device is offline, show a banner and disable the buttons.
 
 ## 6. Matchups, standings and tiebreakers
@@ -377,6 +383,8 @@ The tables below are a starting schema for D1. The only raw facts are point awar
 | `week` | `id`, `seq`, `type` (regular / skip / semifinal / superbowl), `monday_date`, `lock_at` (UTC), `publish_at` (UTC), `label` | Regenerated from season + skip weeks for weeks not yet started |
 | `matchup` | `id`, `week_id`, `team_a_id`, `team_b_id`, `bracket_slot` (null / semi1 / semi2 / final), `seed_a`, `seed_b` | Playoff rows are created when the final regular week locks (semis) and when the semis lock (final) |
 | `award` | `id`, `team_id`, `week_id`, `category` (work / participation / voice / positivity), `created_at` (UTC) | Index (`week_id`, `team_id`) |
+| `week_score` | `week_id`, `team_id`, one column per category | Final totals, copied from `award` when a week locks. Teacher corrections change these. |
+| `score_correction` | `id`, `week_id`, `team_id`, `before_json`, `after_json`, `reason`, `created_at` | Audit log of corrections |
 | `login_attempt` | `ip`, `fail_count`, `window_start` | For rate limiting |
 
 Playoff matchups are created lazily on the first read after the relevant lock. This is idempotent: if rows exist, do not create them again. That keeps the "no cron" rule.
@@ -399,6 +407,8 @@ Playoff matchups are created lazily on the first read after the relevant lock. T
 | `POST /api/awards` | teacher | `{teamId, category}` adds +1. 409 when scoring is closed or the team has no game. |
 | `DELETE /api/awards/:id` | teacher | 409 after lock |
 | `GET /api/teacher/awards?weekId=` | teacher | Weekly log |
+| `GET /api/teacher/results` | teacher | Every locked week's final results, and the correction log |
+| `PUT /api/teacher/results/:weekId/teams/:teamId` | teacher | Body `{cats, reason}`. Corrects a locked week's totals. 409 if the week has not locked, or the change would alter a playoff round that has started. |
 | CRUD `/api/setup/*` | teacher | Season, skip weeks, divisions, teams, matchups, with the rules from section 4.5 |
 | `POST /api/season/reset` | teacher | Body `{confirm:"RESET"}` |
 

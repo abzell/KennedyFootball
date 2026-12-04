@@ -23,7 +23,7 @@ You need a free Cloudflare account and this repository on GitHub. Allow about 15
 3. Name it `kfl` and click **Create**.
 4. Open the new database and go to its **Console** tab.
 5. Open the file [`migrations/0001_init.sql`](migrations/0001_init.sql) in this repository, copy **everything**, paste it into the console and click **Execute**. This creates the empty tables. (The console also has a `/tables` command that lists them.)
-6. Do the same with [`migrations/0002_test_clock.sql`](migrations/0002_test_clock.sql). (It is only used by a test site, but running it everywhere keeps every database the same.)
+6. Do the same with [`migrations/0002_test_clock.sql`](migrations/0002_test_clock.sql) (it is only used by a test site, but running it everywhere keeps every database the same), then with [`migrations/0003_score_correction.sql`](migrations/0003_score_correction.sql).
 
 ### 2. Create the website
 
