@@ -32,6 +32,8 @@ import type {
   ScheduleData,
   ScoreboardData,
   SetupData,
+  CorrectionRow,
+  TeacherResultsData,
   StandingRow,
   StandingsData,
   TeacherWeekData,
@@ -435,6 +437,27 @@ export function buildTeacherWeek(snap: Snapshot, now: number, live: Record<numbe
   };
 }
 
+/** Every finalized (locked) game week, newest first, with its final totals. Teacher-only. */
+export function buildTeacherResults(snap: Snapshot, now: number, corrections: CorrectionRow[]): TeacherResultsData {
+  return {
+    now,
+    divisions: snap.divisions,
+    teams: publicTeams(snap),
+    weeks: snap.weeks
+      .filter((w) => w.type !== 'skip' && w.finalized && w.lockAt <= now)
+      .reverse()
+      .map((w) => ({
+        week: info(w),
+        published: w.publishAt <= now,
+        games: sortForDisplay(
+          snap,
+          matchupsOfWeek(snap, w.id).map((m) => toGame(snap, m)),
+        ),
+      })),
+    corrections,
+  };
+}
+
 export function isStructureLocked(snap: Snapshot, now: number): boolean {
   return snap.matchups.some((m) => (weekById(snap, m.weekId)?.startAt ?? Infinity) <= now);
 }
@@ -465,3 +488,38 @@ export function finalField(snap: Snapshot): PlayoffField {
 }
 
 export { catTotal };
+
+export interface PlayoffRow {
+  weekId: number;
+  teamAId: number;
+  teamBId: number;
+  slot: 'semi1' | 'semi2' | 'final';
+  seedA: number;
+  seedB: number;
+}
+
+/** The two semifinal games implied by the regular-season results: 1 v 4 and 2 v 3. */
+export function semiRows(snap: Snapshot): PlayoffRow[] | null {
+  const semiWeek = weekOfType(snap, 'semifinal');
+  const { seeds } = finalField(snap);
+  if (!semiWeek || seeds.length < 4) return null;
+  return [
+    { weekId: semiWeek.id, teamAId: seeds[0].teamId, teamBId: seeds[3].teamId, slot: 'semi1', seedA: 1, seedB: 4 },
+    { weekId: semiWeek.id, teamAId: seeds[1].teamId, teamBId: seeds[2].teamId, slot: 'semi2', seedA: 2, seedB: 3 },
+  ];
+}
+
+/** The Super Bowl implied by the semifinal results. */
+export function finalRow(snap: Snapshot): PlayoffRow | null {
+  const sbWeek = weekOfType(snap, 'superbowl');
+  const s1 = slotMatchup(snap, 'semi1');
+  const s2 = slotMatchup(snap, 'semi2');
+  if (!sbWeek || !s1 || !s2) return null;
+  const side = (m: LMatchup) => {
+    const r = gameResult(m, snap.scores);
+    return r.winnerId === m.teamAId ? { id: m.teamAId, seed: m.seedA! } : { id: m.teamBId, seed: m.seedB! };
+  };
+  const a = side(s1);
+  const b = side(s2);
+  return { weekId: sbWeek.id, teamAId: a.id, teamBId: b.id, slot: 'final', seedA: a.seed, seedB: b.seed };
+}

@@ -12,6 +12,7 @@ import { InstallButton, Modal } from '../components/Install';
 
 const Setup = lazy(() => import('./Setup'));
 const TestPanel = lazy(() => import('./TestPanel'));
+const Results = lazy(() => import('./Results'));
 
 // ------------------------------------------------------------------ session context
 
@@ -350,7 +351,19 @@ function Log() {
   const [divId, setDivId] = useState<number | 'all'>('all');
   const [err, setErr] = useState<string | null>(null);
   if (!week.data) return <Notice>{week.error?.message ?? 'Loading…'}</Notice>;
-  if (!weekId) return <Notice>No games this week, so there is nothing to log.</Notice>;
+  const fixLink = (
+    <Link to="/teacher/results" className="btn">
+      Correct past results
+    </Link>
+  );
+  if (!weekId) {
+    return (
+      <div className="space-y-3">
+        <Notice>No games this week, so there is nothing to log.</Notice>
+        {fixLink}
+      </div>
+    );
+  }
   const open = week.data.scoring.open;
   const rows = (awards.data ?? []).filter((a) => divId === 'all' || l.team(a.teamId).info?.divisionId === divId);
   const remove = async (id: number) => {
@@ -367,6 +380,7 @@ function Log() {
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <h1 className="display flex-1 text-2xl font-bold">{week.data.week?.label} log</h1>
+        {fixLink}
         <label className="flex items-center gap-2 text-sm">
           <span className="text-mute">Division</span>
           <select className="input w-auto" value={divId} onChange={(e) => setDivId(e.target.value === 'all' ? 'all' : Number(e.target.value))}>
@@ -379,7 +393,15 @@ function Log() {
           </select>
         </label>
       </div>
-      {!open && <p className="mb-3 text-sm text-gold">This week is locked. Awards can no longer be changed.</p>}
+      {!open && (
+        <p className="mb-3 text-sm text-gold">
+          This week is locked. Awards can no longer be changed, but its final totals can be fixed in{' '}
+          <Link to="/teacher/results" className="underline">
+            Correct past results
+          </Link>
+          .
+        </p>
+      )}
       {err && (
         <p className="mb-3 text-sm text-loss" role="alert">
           {err}
@@ -557,6 +579,7 @@ function Shell() {
           <Routes>
             <Route index element={<Score />} />
             <Route path="log" element={<Log />} />
+            <Route path="results" element={<Results />} />
             <Route path="setup" element={<Setup />} />
             <Route path="settings" element={<Settings />} />
             {testSite && <Route path="test" element={<TestPanel />} />}

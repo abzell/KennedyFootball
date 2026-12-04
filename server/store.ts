@@ -2,9 +2,10 @@
 // There are no scheduled jobs — every read calls ensureDerived(), which is idempotent.
 
 import { buildCalendar, type SkipWeek } from '../shared/calendar';
-import { CATEGORIES, gameResult, scoreKey, type CatTotals, type LMatchup, type ScoreMap } from '../shared/league';
+import { CATEGORIES, scoreKey, type CatTotals, type LMatchup, type ScoreMap } from '../shared/league';
 import { pairingsForRegularWeek } from '../shared/schedule';
-import { finalField, validateStructure, type SWeek, type Snapshot } from './views';
+import type { CorrectionRow } from '../shared/types';
+import { finalRow, semiRows, validateStructure, type PlayoffRow, type SWeek, type Snapshot } from './views';
 
 export interface Env {
   DB: D1Database;
@@ -107,10 +108,12 @@ async function finalizeWeek(db: D1Database, snap: Snapshot, week: SWeek) {
   week.finalized = true;
 }
 
+const INSERT_PLAYOFF = 'INSERT OR IGNORE INTO matchup (week_id, team_a_id, team_b_id, bracket_slot, seed_a, seed_b) VALUES (?, ?, ?, ?, ?, ?)';
+
+export const playoffInsert = (db: D1Database, r: PlayoffRow) => db.prepare(INSERT_PLAYOFF).bind(r.weekId, r.teamAId, r.teamBId, r.slot, r.seedA, r.seedB);
+
 async function ensureSemis(db: D1Database, snap: Snapshot) {
   if (snap.matchups.some((m) => m.bracketSlot === 'semi1')) return;
-  const semiWeek = snap.weeks.find((w) => w.type === 'semifinal');
-  if (!semiWeek) return;
   // Playoffs only follow a regular season that was actually scheduled. Without this, setting up a
   // season whose dates have already passed would create playoff games (and lock setup) as soon as
   // four teams exist.
@@ -118,32 +121,17 @@ async function ensureSemis(db: D1Database, snap: Snapshot) {
   const lastRegular = regs[regs.length - 1];
   const played = !!lastRegular && snap.matchups.some((m) => !m.bracketSlot && m.weekId === lastRegular.id);
   if (!played || validateStructure(snap.divisions, snap.teams).length > 0) return;
-  const { seeds } = finalField(snap);
-  if (seeds.length < 4) return;
-  const ins = 'INSERT OR IGNORE INTO matchup (week_id, team_a_id, team_b_id, bracket_slot, seed_a, seed_b) VALUES (?, ?, ?, ?, ?, ?)';
-  await db.batch([
-    db.prepare(ins).bind(semiWeek.id, seeds[0].teamId, seeds[3].teamId, 'semi1', 1, 4),
-    db.prepare(ins).bind(semiWeek.id, seeds[1].teamId, seeds[2].teamId, 'semi2', 2, 3),
-  ]);
+  const rows = semiRows(snap);
+  if (!rows) return;
+  await db.batch(rows.map((r) => playoffInsert(db, r)));
   await reloadPlayoffMatchups(db, snap);
 }
 
 async function ensureFinal(db: D1Database, snap: Snapshot) {
   if (snap.matchups.some((m) => m.bracketSlot === 'final')) return;
-  const sbWeek = snap.weeks.find((w) => w.type === 'superbowl');
-  const s1 = snap.matchups.find((m) => m.bracketSlot === 'semi1');
-  const s2 = snap.matchups.find((m) => m.bracketSlot === 'semi2');
-  if (!sbWeek || !s1 || !s2) return;
-  const side = (m: LMatchup) => {
-    const r = gameResult(m, snap.scores);
-    return r.winnerId === m.teamAId ? { id: m.teamAId, seed: m.seedA } : { id: m.teamBId, seed: m.seedB };
-  };
-  const a = side(s1);
-  const b = side(s2);
-  await db
-    .prepare('INSERT OR IGNORE INTO matchup (week_id, team_a_id, team_b_id, bracket_slot, seed_a, seed_b) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(sbWeek.id, a.id, b.id, 'final', a.seed, b.seed)
-    .run();
+  const row = finalRow(snap);
+  if (!row) return;
+  await playoffInsert(db, row).run();
   await reloadPlayoffMatchups(db, snap);
 }
 
@@ -256,4 +244,70 @@ export async function applyCalendar(
   ];
   await db.batch(stmts);
   await syncSchedule(db, now);
+}
+
+// ---------------------------------------------------------------- result corrections
+
+/** Kept here as well as in migration 0003, so a database that missed that migration still works. */
+export const CREATE_CORRECTION_TABLE = `CREATE TABLE IF NOT EXISTS score_correction (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  week_id INTEGER NOT NULL,
+  team_id INTEGER NOT NULL,
+  before_json TEXT NOT NULL,
+  after_json TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+)`;
+
+export async function loadCorrections(db: D1Database): Promise<CorrectionRow[]> {
+  try {
+    const rows = await db.prepare('SELECT * FROM score_correction ORDER BY id DESC LIMIT 500').all<Row>();
+    return rows.results.map((r) => ({
+      id: r.id,
+      weekId: r.week_id,
+      teamId: r.team_id,
+      before: JSON.parse(r.before_json),
+      after: JSON.parse(r.after_json),
+      reason: r.reason,
+      createdAt: r.created_at,
+    }));
+  } catch (e) {
+    if (/no such table/i.test(String(e))) return []; // nothing has been corrected yet
+    throw e;
+  }
+}
+
+/**
+ * Writes one correction in a single transaction: the new totals, any rebuilt playoff games, and
+ * the audit row. The update only applies to a finalized week.
+ */
+export async function applyCorrection(
+  db: D1Database,
+  weekId: number,
+  teamId: number,
+  plan: { before: CatTotals; after: CatTotals; rebuild: { remove: PlayoffRow['slot'][]; insert: PlayoffRow[] } | null },
+  reason: string,
+  now: number,
+): Promise<void> {
+  const a = plan.after;
+  const stmts: D1PreparedStatement[] = [
+    db.prepare(CREATE_CORRECTION_TABLE),
+    db
+      .prepare(
+        `INSERT OR REPLACE INTO week_score (week_id, team_id, work, participation, voice, positivity)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE (SELECT finalized FROM week WHERE id = ?1) = 1`,
+      )
+      .bind(weekId, teamId, a.work, a.participation, a.voice, a.positivity),
+  ];
+  if (plan.rebuild) {
+    const slots = plan.rebuild.remove.map((s) => `'${s}'`).join(', ');
+    stmts.push(db.prepare(`DELETE FROM matchup WHERE bracket_slot IN (${slots})`));
+    stmts.push(...plan.rebuild.insert.map((r) => playoffInsert(db, r)));
+  }
+  stmts.push(
+    db
+      .prepare('INSERT INTO score_correction (week_id, team_id, before_json, after_json, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(weekId, teamId, JSON.stringify(plan.before), JSON.stringify(a), reason, now),
+  );
+  await db.batch(stmts);
 }

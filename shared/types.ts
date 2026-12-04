@@ -203,3 +203,28 @@ export interface AuthStatus {
   pinSet: boolean;
   authed: boolean;
 }
+
+/** One teacher correction to a locked week's totals. */
+export interface CorrectionRow {
+  id: number;
+  weekId: number;
+  teamId: number;
+  before: CatTotals;
+  after: CatTotals;
+  reason: string;
+  createdAt: number;
+}
+
+/** Teacher-only: every locked week's final results, which can be corrected. */
+export interface TeacherResultsData {
+  now: number;
+  divisions: DivisionInfo[];
+  teams: TeamInfo[];
+  weeks: {
+    week: WeekInfo;
+    /** Results are already on the public site (otherwise only in the reveal). */
+    published: boolean;
+    games: Game[];
+  }[];
+  corrections: CorrectionRow[];
+}

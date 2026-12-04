@@ -34,7 +34,7 @@ const rand = () => {
 
 const sql: string[] = [];
 const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
-for (const t of ['award', 'week_score', 'matchup', 'week', 'team', 'division', 'skip_week', 'season', 'login_attempt']) sql.push(`DELETE FROM ${t};`);
+for (const t of ['award', 'week_score', 'score_correction', 'matchup', 'week', 'team', 'division', 'skip_week', 'season', 'login_attempt']) sql.push(`DELETE FROM ${t};`);
 sql.push(`DELETE FROM sqlite_sequence;`);
 sql.push(`UPDATE settings SET pin_hash = ${q(await hashPin('1234'))}, session_secret = ${q(newSecret())}, pin_version = pin_version + 1 WHERE id = 1;`);
 sql.push(`INSERT INTO season (id, name, first_monday, regular_weeks, created_at) VALUES (1, ${q(defaultSeasonName(start))}, ${q(start)}, 5, ${now});`);
