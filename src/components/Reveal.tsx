@@ -21,7 +21,7 @@ const SIZES = {
   xl: 'rounded-3xl px-16 py-10 text-7xl',
 } as const;
 
-/** Button that fetches the just-locked week's results and plays them in this browser only. */
+/** Button that fetches the most recently locked week's results and plays them in this browser only. */
 export function RevealButton({ text, size = 'md', scope }: { text: string; size?: keyof typeof SIZES; scope?: RevealScope }) {
   const [data, setData] = useState<RevealData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -61,6 +61,7 @@ export function RevealButtons({ state, divisions, big = false }: { state: Public
   const size = big ? 'lg' : 'sm';
   return (
     <div className={`flex flex-wrap ${big ? 'justify-center gap-8' : 'gap-2 sm:justify-end'}`} role="group" aria-label={`Reveal ${week.label} winners`}>
+      {!big && <span className="self-center text-sm font-semibold text-mute">{week.label}:</span>}
       {divisions.map((d) => (
         <RevealButton key={d.id} text={`🏈 Reveal ${d.name}`} size={size} scope={{ divisionId: d.id }} />
       ))}

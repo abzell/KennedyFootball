@@ -11,6 +11,7 @@ import {
   buildState,
   buildTeacherWeek,
   finalField,
+  revealEndsAt,
   validateStructure,
   type Snapshot,
 } from '../server/views';
@@ -86,18 +87,51 @@ describe('Public data never contains unrevealed scores', () => {
     expect(reveal.bracket).toBeNull();
   });
 
-  it('at publish (Monday 00:00): results appear everywhere and the reveal closes', () => {
+  it('at publish (Monday 00:00): results appear everywhere and the reveal stays available', () => {
     const snap = snapshot(1);
     const before = W1.publishAt - 1;
     const after = W1.publishAt;
     expect(publicJson(snap, before)).not.toMatch(/700[1-4]/);
     expect(buildReveal(snap, before)).not.toBeNull();
     expect(publicJson(snap, after)).toMatch(/7001/);
-    expect(buildReveal(snap, after)).toBeNull();
-    expect(buildState(snap, after).revealAvailable).toBe(false);
+    expect(buildState(snap, after)).toMatchObject({ revealAvailable: true, revealWeek: { id: 1 } });
     expect(buildScoreboard(snap, after).lastWeek?.games.length).toBe(2);
     expect(buildPower(snap, after)).toMatchObject({ ready: true, frozen: false });
     expect(buildPlayoffs(snap, after).stage).toBe('picture');
+  });
+
+  it('keeps last week\'s reveal through the next game week, without leaking the new week', () => {
+    const snap = snapshot(2); // week 2 totals exist but must stay secret until its own lock
+    const now = W2.lockAt - 1;
+    expect(buildState(snap, now)).toMatchObject({ phase: 'open', revealAvailable: true, revealWeek: { id: 1 } });
+    const reveal = buildReveal(snap, now)!;
+    expect(reveal.week.id).toBe(1);
+    expect(JSON.stringify(reveal)).toMatch(/7001/);
+    expect(JSON.stringify(reveal)).not.toMatch(/800[1-4]/);
+    // Standings move from "before week 1" to "after week 1", even though week 1 is already public.
+    expect(reveal.standings![0].after.map((r) => r.w + r.l + r.t)).toEqual([1, 1]);
+    expect(reveal.standings![0].after[0].teamId).toBe(2);
+  });
+
+  it('switches to the newer week when it locks', () => {
+    const snap = snapshot(2);
+    const reveal = buildReveal(snap, W2.lockAt)!;
+    expect(reveal.week.id).toBe(2);
+    expect(reveal.standings![0].before).toEqual([2, 1]); // order after week 1
+    expect(reveal.standings![0].after.every((r) => r.w + r.l + r.t === 2)).toBe(true);
+  });
+
+  it('closes the reveal at the end of the week after it, when no newer week has locked', () => {
+    const done = snapshot(4);
+    const s1 = done.matchups.find((m) => m.bracketSlot === 'semi1')!;
+    const s2 = done.matchups.find((m) => m.bracketSlot === 'semi2')!;
+    done.matchups.push({ id: 7, weekId: 4, teamAId: s1.teamAId, teamBId: s2.teamAId, bracketSlot: 'final', seedA: 1, seedB: 2 });
+    const end = revealEndsAt(SB);
+    expect(end - SB.publishAt).toBe(7 * 86400_000);
+    expect(buildState(done, end - 1)).toMatchObject({ revealAvailable: true, revealWeek: { id: 4 } });
+    expect(buildReveal(done, end - 1)!.championTeamId).not.toBeNull();
+    expect(buildState(done, end).revealAvailable).toBe(false);
+    expect(buildReveal(done, end)).toBeNull();
   });
 
   it('keeps week 2 secret while week 1 stays published', () => {

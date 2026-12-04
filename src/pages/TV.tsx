@@ -217,7 +217,8 @@ export function TVPage() {
   const count = slides.length || 1;
   const current = slides[index % count];
 
-  // When the reveal opens (Friday noon), bring its slide to the front.
+  // When the reveal opens (Friday noon), bring its slide to the front. It then stays in the
+  // rotation through the following week.
   const hasReveal = slides[0]?.key === 'reveal';
   useEffect(() => {
     if (hasReveal) setIndex(0);
